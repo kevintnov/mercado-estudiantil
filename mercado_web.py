@@ -1,8 +1,47 @@
-import streamlit as st
+"""
+Interfaz web del mercado estudiantil de segunda mano.
+Los datos se guardan en Supabase, así que no se pierden al reiniciar la aplicación.
 
-from mercado_estudiantil import CATEGORIAS, Mercado
+Requiere mercado_estudiantil.py en la misma carpeta y los secretos
+SUPABASE_URL y SUPABASE_KEY configurados en Streamlit Cloud.
+"""
+
+from dataclasses import asdict
+
+import streamlit as st
+from supabase import create_client
+
+from mercado_estudiantil import CATEGORIAS, Anuncio, Mercado
 
 st.set_page_config(page_title="Mercado estudiantil", page_icon="📚", layout="wide")
+
+
+@st.cache_resource
+def obtener_cliente():
+    return create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
+
+
+class MercadoNube(Mercado):
+    """Igual que Mercado, pero guarda los anuncios en Supabase en lugar de un archivo local."""
+
+    def __init__(self):
+        self.archivo = None
+        self.anuncios = self._cargar()
+
+    def _cargar(self):
+        filas = obtener_cliente().table("anuncios").select("datos").execute().data
+        return [Anuncio(**f["datos"]) for f in filas]
+
+    def _guardar(self):
+        cliente = obtener_cliente()
+        if self.anuncios:
+            filas = [{"id": a.id, "datos": asdict(a)} for a in self.anuncios]
+            cliente.table("anuncios").upsert(filas).execute()
+        ids_actuales = {a.id for a in self.anuncios}
+        existentes = cliente.table("anuncios").select("id").execute().data
+        for f in existentes:
+            if f["id"] not in ids_actuales:
+                cliente.table("anuncios").delete().eq("id", f["id"]).execute()
 
 
 def mostrar_anuncios(anuncios) -> None:
@@ -108,7 +147,15 @@ def pagina_gestionar(mercado: Mercado) -> None:
 
 
 def main() -> None:
-    mercado = Mercado()
+    try:
+        mercado = MercadoNube()
+    except Exception:
+        st.error(
+            "No se pudo conectar con la base de datos. "
+            "Revisa que SUPABASE_URL y SUPABASE_KEY estén configurados en los secretos."
+        )
+        return
+
     st.sidebar.title("📚 Mercado estudiantil")
     paginas = {
         "Publicar artículo": pagina_publicar,
